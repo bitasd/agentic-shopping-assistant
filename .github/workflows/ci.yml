@@ -44,6 +44,8 @@ jobs:
         run: uv run pytest -q
       - name: Eval gate (mock LLM, thresholds from evals/thresholds.yaml)
         run: uv run python -m evals.run --mode fake
+      - name: Recommender eval gate (held-out carts, must beat popularity baseline)
+        run: uv run python -m evals.recsys_offline
       # Keep the eval report and artifacts even if the gate failed (if: always()).
       - uses: actions/upload-artifact@v4
         if: always()

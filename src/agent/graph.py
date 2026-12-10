@@ -88,6 +88,11 @@ def build_graph(llm: LLM, tools: Toolbox, checkpointer: BaseCheckpointSaver | No
         run = ToolRun()
         cart_ids = list(state.get("cart", {}))
         query = state.get("product_query", "")
+        # Skip the search when the query only names items already in the cart (e.g. the
+        # router echoing "P0064"): the cart is used anyway, so searching is wasted work.
+        named = grounding.ID_RE.findall(query)
+        if named and set(named) <= set(cart_ids) and not grounding.ID_RE.sub("", query).strip():
+            query = ""
         if query:  # "what goes with an espresso machine?" -> treat it as (part of) the cart
             hits = tools.search_catalog(run, query, k=1)
             if hits and hits[0]["id"] not in cart_ids:

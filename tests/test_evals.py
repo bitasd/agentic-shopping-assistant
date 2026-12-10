@@ -46,3 +46,8 @@ def test_run_case_and_judge_end_to_end():
     j = HeuristicJudge()(case, row)
     assert j.score == 5.0
     assert metrics.intent_accuracy([row]) == 1.0
+
+
+def test_recsys_offline_beats_baselines():
+    from evals import recsys_offline
+    assert recsys_offline.main([]) == 0  # exits 0 only if lift beats popularity on every metric

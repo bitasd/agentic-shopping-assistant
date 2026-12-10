@@ -1,5 +1,5 @@
 # Convenience targets. Each one is a single command you could also run by hand.
-.PHONY: setup build test eval eval-live serve cli docker-build docker-run deploy lint
+.PHONY: setup build test eval eval-recsys eval-live serve cli docker-build docker-run deploy lint
 
 setup:        ## install all deps (incl. the offline "build" extra)
 	uv sync --extra build
@@ -11,6 +11,8 @@ test:
 	uv run pytest -q
 eval:         ## offline eval with the fake LLM (what CI gates on)
 	uv run python -m evals.run --mode fake
+eval-recsys:  ## offline recommender eval: held-out carts vs popularity/random baselines
+	uv run python -m evals.recsys_offline
 eval-live:    ## real Gemini agent + Gemini judge (needs GOOGLE_API_KEY)
 	uv run python -m evals.run --mode gemini
 cli:

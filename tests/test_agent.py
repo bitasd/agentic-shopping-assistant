@@ -36,6 +36,14 @@ def test_complete_from_mentioned_product(bot):
     assert "Bundle total" in r["response"] and r["grounding"]["ok"]
 
 
+
+def test_complete_skips_search_for_cart_ids(bot):
+    # Gemini sometimes echoes a cart item's id as the search query; that search is redundant.
+    bot.set_cart("t2b", {"P0064": 1})
+    r = bot.chat("t2b", "what goes with P0064?")
+    assert r["intent"] == "complete"
+    assert r["trace"] == ["get_complements"]
+
 def test_add_to_cart_interrupt_approve(bot):
     r = bot.chat("t3", "add 2 P0042 to my cart")
     assert r["pending_confirmation"]["type"] == "confirm_cart_changes"

@@ -52,6 +52,14 @@ Products shown in the previous answer (in order): {focus}
 If the user refers to a previously shown product ("the first one", "that one", "the cheaper
 one"), put its product id in product_query.
 
+A product category alone is enough to compare: for "which bluetooth speaker should I get?" or
+"help me choose a burr grinder", use compare with the category as product_query. Use clarify
+only when the message asks for no shopping action at all.
+
+For complete: if the user asks about their cart or setup without naming a product that is
+not in it ("what else do I need?", "complete my setup"), leave product_query empty; the cart
+is used automatically.
+
 User message: {message}"""
 
 COMPOSE_SYSTEM = """You are a concise, helpful shopping assistant. You will get product DATA

@@ -115,19 +115,43 @@ Docker: `make docker-build && make docker-run`. Deploy: `PROJECT_ID=... make dep
 
 Full methodology, metric definitions, and each metric's blind spots: **[evals/README.md](evals/README.md)**.
 
+**Gemini mode** (`gemini-3.8-flash` agent, thinking level low, Gemini judge), 30 cases:
+
+| metric | all | compare | complete | add_to_cart | hard cases | CI gate |
+|---|---|---|---|---|---|---|
+| intent accuracy | 100% | 100% | 100% | 100% | 100% | ≥ 90% |
+| trajectory accuracy | 100% | 100% | 100% | 100% | 100% | ≥ 85% |
+| groundedness (final / first draft) | 100% / 100% | | | | | = 100% / ≥ 90% |
+| judge mean (1–5) | 4.97 | 5.0 | 5.0 | 4.89 | 5.0 | ≥ 4.0 |
+| latency p50 / p95 | 5.4 / 7.7 s | 6.4 / 9.0 s | 5.3 / 7.7 s | 1.8 / 2.3 s | | p95 ≤ 12 s |
+
+The first Gemini run scored 83% trajectory accuracy and failed the gate. The eval exposed two
+real bugs, both fixed in the agent rather than by loosening the tests: the router echoed cart
+item ids as a search query (a redundant `search_catalog` call), and it asked a clarifying
+question for "Which bluetooth speaker should I get?" instead of comparing speakers (judge
+1.25/5). Caveat: these fixes were made against the same 30 cases, so 100% is optimistic. A
+held-out set of new paraphrases is the honest next check.
+
+**Mock mode** (keyword router + heuristic judge; what CI runs offline on every PR):
+
 | metric | all | compare | complete | add_to_cart | hard cases | CI gate |
 |---|---|---|---|---|---|---|
 | intent accuracy | 76.7% | 63.6% | 80.0% | 88.9% | 33.3% | ≥ 73% |
 | trajectory accuracy | 70.0% | 63.6% | 60.0% | 88.9% | 11.1% | ≥ 66% |
-| trajectory acc. given intent | 91.3% | 100% | 75.0% | 100% | 33.3% | ≥ 88% |
 | groundedness | 100% | 100% | 100% | 100% | 100% | = 100% |
 | judge mean (1–5) | 4.42 | 4.00 | 4.72 | 4.61 | 3.53 | ≥ 4.2 |
-| latency p50 / p95 | 1.6 / 3.9 ms | | | | | p95 ≤ 250 ms |
 
-*Mock mode: keyword router + heuristic judge, 30 cases. These numbers check pipeline
-correctness, not language quality. The keyword router misses most "hard" paraphrases by
-design, which is the gap a real LLM router should close.*
-*Gemini mode: run `make eval-live` and paste results here.*
+These check pipeline correctness, not language quality. The gap to Gemini on hard cases
+(33% → 100% intent) is what the LLM router buys.
+
+**Recommender (offline, no LLM)**: held-out carts, hide one item, recommend 5
+(`make eval-recsys`):
+
+| | hit rate@5 | type hit rate@5 | MRR@5 |
+|---|---|---|---|
+| **complements (lift)** | **15.0%** | **87.4%** | **0.109** |
+| popularity baseline | 8.1% | 26.2% | 0.034 |
+| random baseline | 1.2% | 17.7% | 0.005 |
 
 What the evals caught during development (all fixed and covered by tests):
 - The grounding check flagged budget echoes ("under your $200 budget") as hallucinated

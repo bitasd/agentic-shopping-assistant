@@ -25,6 +25,7 @@ response and judge rationale), and **exits 1 if any gate in `thresholds.yaml` fa
 | `judge.py` | Helpfulness rubric + Gemini judge + offline heuristic judge |
 | `thresholds.yaml` | CI gates, separate for `fake` and `gemini` modes |
 | `run.py` | Runner: executes cases, judges, aggregates, gates |
+| `recsys_offline.py` | Offline recommender eval: held-out carts vs popularity/random baselines (no LLM) |
 
 ## The cases
 
@@ -175,6 +176,40 @@ graph runs (propose → interrupt, then resume → apply), excluding simulated "
     belongs in tracing (see the main README).
   - Gemini latency depends on region, quota, and time of day. That's why its gate is loose.
 
+### 6. Recommender quality (offline, no LLM)
+
+The agent metrics above treat the recommender as a given. This one checks the recommender
+itself: **when a shopper already has some items, does it suggest what they actually bought
+with them?** Run it with `make eval-recsys`.
+
+**Method (leave-one-out on held-out carts):** split carts 80/20, fit co-occurrence + lift on
+the 80% only, then for every held-out cart hide each item in turn and recommend k items from
+the rest.
+
+- **hit_rate@k**: the exact hidden item is in the top k.
+- **type_hit_rate@k**: an item of the hidden item's *type* is in the top k (the recommender
+  returns one item per type, so this is the fairer "right kind of thing" view).
+- **mrr@k**: mean reciprocal rank of the exact item (1 if first, ½ if second, …).
+
+Every number is compared with two baselines: **popularity** (best-sellers not in the cart)
+and **random**. The gate fails if lift doesn't beat popularity on every metric.
+
+| k = 5, 1,448 cases | hit rate | type hit rate | MRR |
+|---|---|---|---|
+| **complements (lift)** | **15.0%** | **87.4%** | **0.109** |
+| popularity | 8.1% | 26.2% | 0.034 |
+| random | 1.2% | 17.7% | 0.005 |
+
+- **Catches:** broken co-occurrence/lift code, a bad `min_support`, the backoff drowning out
+  real signal, and data leaks (fitting on test carts would inflate these numbers).
+- **Limitations:**
+  - The carts are synthetic with planted patterns, so this measures "recovers the planted
+    structure", not real shopper behaviour.
+  - Exact-item hit rate is capped by design: the recommender filters out-of-stock items and
+    returns one item per type, while the hidden item may be any of ~12 in its type.
+  - Offline accuracy is not business impact. In production the deciding test is an online
+    A/B test on add-to-cart rate and revenue per session.
+
 ---
 
 ## Results
@@ -196,8 +231,10 @@ real model should close. Pipeline correctness is high: 100% trajectory given int
 compare and add. The complete misses are the fake router extracting non-product phrases
 ("setup", "photo trip") as a product query, which triggers an unnecessary search.
 
-The Gemini column is filled in by running `--mode gemini` with an API key. The gates for
-it live in `thresholds.yaml` under `gemini:`.
+Gemini mode (`--mode gemini`, `gemini-3.8-flash`, Gemini judge): 100% on intent,
+trajectory and groundedness, judge mean 4.97, p95 7.7 s. The first run scored 83% trajectory
+accuracy and failed the gate, which exposed two router bugs that are now fixed (see the main
+README). Its gates live in `thresholds.yaml` under `gemini:`.
 
 ## Using it as a CI gate
 
