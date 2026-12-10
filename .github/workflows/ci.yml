@@ -66,10 +66,10 @@ jobs:
           path: artifacts/
       - name: Build image
         run: docker build -t shopping-assistant:ci .
-      - name: Smoke test (container starts, serves /healthz and /chat in fake mode)
+      - name: Smoke test (container starts, serves /health and /chat in fake mode)
         run: |
           docker run -d --name app -p 8080:8080 -e LLM_MODE=fake shopping-assistant:ci
-          for i in $(seq 1 30); do curl -fsS localhost:8080/healthz && break; sleep 1; done
+          for i in $(seq 1 30); do curl -fsS localhost:8080/health && break; sleep 1; done
           curl -fsS -X POST localhost:8080/chat -H 'content-type: application/json' \
             -d '{"message":"compare yoga mats"}' | grep -q '"intent":"compare"'
           docker exec app id -u | grep -qx 10001   # really running as non-root

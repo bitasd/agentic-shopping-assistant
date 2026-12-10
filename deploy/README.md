@@ -85,7 +85,7 @@ Run with `STEP=1` to be prompted before every command.
 
 ```bash
 URL=$(gcloud run services describe shopping-assistant --region us-central1 --format='value(status.url)')
-curl $URL/healthz                       # {"status":"ok","llm":"gemini:gemini-3.8-flash",...}
+curl $URL/health                        # {"status":"ok","llm":"gemini:gemini-3.8-flash",...}
 open $URL                               # chat demo page
 gcloud run services logs read shopping-assistant --region us-central1 --limit 50
 ```

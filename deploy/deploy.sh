@@ -95,7 +95,7 @@ URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value
 echo
 echo "Deployed: $URL"
 if [[ "$PUBLIC" == "1" ]]; then
-  echo "Health:   $(curl -fsS "$URL/healthz" || echo 'not reachable yet; retry in a few seconds')"
+  echo "Health:   $(curl -fsS "$URL/health" || echo 'not reachable yet; retry in a few seconds')"
 else
-  echo "Health:   curl -H \"Authorization: Bearer \$(gcloud auth print-identity-token)\" $URL/healthz"
+  echo "Health:   curl -H \"Authorization: Bearer \$(gcloud auth print-identity-token)\" $URL/health"
 fi

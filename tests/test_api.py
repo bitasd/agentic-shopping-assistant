@@ -22,8 +22,8 @@ def monkeypatch_module():
     mp.undo()
 
 
-def test_healthz(client):
-    r = client.get("/healthz")
+def test_health(client):
+    r = client.get("/health")
     assert r.status_code == 200 and r.json()["llm"] == "fake" and r.json()["artifacts"]
 
 

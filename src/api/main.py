@@ -4,7 +4,7 @@
 
 POST /chat     {"message": "...", "thread_id": "optional"}  -> answer, or a pending confirmation
 POST /confirm  {"thread_id": "...", "approved": true}       -> resumes the interrupted graph
-GET  /healthz                                               -> liveness + which LLM/artifacts
+GET  /health                                                -> liveness + which LLM/artifacts
 GET  /                                                      -> minimal chat demo page
 """
 
@@ -94,8 +94,8 @@ def confirm(req: ConfirmRequest) -> ChatResponse:
         raise HTTPException(409, "Nothing to confirm in this conversation.") from e
 
 
-@app.get("/healthz")
-def healthz() -> dict:
+@app.get("/health")  # not /healthz: Cloud Run reserves URL paths ending in "z"
+def health() -> dict:
     return {"status": "ok", "llm": app.state.assistant.llm.name,
             "artifacts": app.state.manifest.get("catalog_sha"),
             "built_at": app.state.manifest.get("built_at")}
