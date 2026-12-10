@@ -1,0 +1,170 @@
+# Deploying to Cloud Run
+
+## Concepts in 60 seconds
+
+- **Cloud Run** runs a container image as an HTTPS service. You give it an image. It starts
+  *instances* (containers) when requests arrive and stops them when idle. You pay only while
+  instances handle requests (plus idle minimums, if you set any).
+- **Revision:** every deploy creates an immutable revision (image + config). Traffic goes to
+  the latest by default, and you can roll back or split traffic between revisions.
+- **Scaling knobs:**
+  - `--min-instances 0` scales to zero when idle: cheapest, but the first request after a pause
+    pays a *cold start*.
+  - `--max-instances` caps how many instances can exist.
+  - `--concurrency` is how many simultaneous requests one instance accepts.
+- **Artifact Registry** stores Docker images. **Cloud Build** builds an image from your
+  Dockerfile on Google's machines, which matters on a Mac: your laptop builds arm64 images
+  and Cloud Run needs linux/amd64.
+- **Secret Manager** stores the Gemini API key. Cloud Run injects it as an env var at start-up
+  (`--set-secrets`), so the key never appears in the image, the repo, or deploy logs.
+- **Service account:** the identity the container runs as. We create a dedicated one that
+  can read *only* our secret, instead of the broad default compute account.
+
+## Why `max-instances=1` (the in-memory checkpointer trade-off)
+
+LangGraph's `MemorySaver` keeps conversation state (messages, cart, *pending confirmations*)
+in the process's RAM. That shapes two settings:
+
+- **max-instances=1:** with 2+ instances, Cloud Run could send `/chat` to instance A and
+  the follow-up `/confirm` to instance B. B has never seen that thread, so the confirmation fails
+  (409) and the cart "forgets" items. One instance means one memory, so threads stay consistent.
+- **min-instances=0** (cost) means that after ~15 idle minutes the instance is shut down and
+  **all conversations are lost**. That's acceptable for a demo.
+
+**Costs of this choice:** no horizontal scaling (throughput is capped at one instance ×
+`--concurrency 20`), no high availability, and state is lost on every deploy, crash, or
+scale-down.
+
+**The production fix** is a shared checkpointer: `langgraph-checkpoint-postgres` on Cloud SQL.
+State then lives outside the process, so any instance can serve any thread and both limits go
+away (see the main README, "What I'd do in production").
+
+## Prerequisites (one-time, on your Mac)
+
+```bash
+brew install --cask google-cloud-sdk     # installs the `gcloud` CLI
+gcloud auth login                        # opens a browser; authorizes the CLI as you
+gcloud projects create my-recsys-demo    # or use an existing project
+# Link a billing account in the console (Cloud Run has a free tier, but billing must be on).
+```
+
+## What `deploy.sh` runs, step by step
+
+Run with `STEP=1` to be prompted before every command.
+
+| # | Command | What it does / why |
+|---|---|---|
+| 0 | `uv run --extra build python -m recsys.build` | Only if `artifacts/` is missing. Builds embeddings + index locally; they're copied into the image. |
+| 1 | `gcloud config set project $PROJECT_ID` | Sets the default project for the commands that follow. |
+| 2 | `gcloud services enable run cloudbuild artifactregistry secretmanager` | APIs are off by default in new projects. Idempotent. |
+| 3 | `gcloud artifacts repositories create recsys --repository-format=docker` | A private Docker registry in your region. Image paths look like `REGION-docker.pkg.dev/PROJECT/recsys/shopping-assistant:TAG`. |
+| 4 | `gcloud iam service-accounts create shopping-assistant-sa` | Runtime identity with zero permissions to start. |
+| 5 | `gcloud secrets create gemini-api-key` and `printf "$GOOGLE_API_KEY" \| gcloud secrets versions add --data-file=-` | Creates the secret, then adds the key as version 1 via stdin (not argv, so it doesn't show in `ps` or shell history). |
+| 6 | `gcloud secrets add-iam-policy-binding … --role=roles/secretmanager.secretAccessor` | Grants *only* this service account read access to *only* this secret. |
+| 7 | `gcloud builds submit --tag $IMAGE .` | Uploads the build context (filtered by `.gcloudignore`), builds the Dockerfile on Cloud Build, and pushes the image. The tag is the git SHA, so every image is traceable to a commit. |
+| 8 | `gcloud run deploy …` | Creates a new revision (flags below). |
+
+`gcloud run deploy` flags:
+
+| Flag | Meaning |
+|---|---|
+| `--service-account` | Run as the least-privilege SA from step 4. |
+| `--set-secrets GOOGLE_API_KEY=gemini-api-key:latest` | Mount the secret as an env var. The app sees a key, so `LLM_MODE=auto` picks Gemini. |
+| `--min-instances 0 --max-instances 1` | Scale to zero; never more than one instance (see trade-off above). |
+| `--concurrency 20` | Up to 20 in-flight requests per instance. Most of the time goes to waiting on Gemini, so this is plenty. |
+| `--cpu 1 --memory 1Gi` | FAISS index + catalog take ~100 MB; 1 GiB leaves headroom. |
+| `--cpu-boost` | Extra CPU during start-up, which shortens cold starts. |
+| `--timeout 60` | Kill requests stuck longer than 60 s (e.g. a hung LLM call). |
+| `--allow-unauthenticated` | Public URL for the demo (`PUBLIC=0` requires IAM auth instead). |
+
+> **Public endpoint ⇒ public Gemini spend.** `max-instances=1` caps compute cost, but anyone
+> with the URL can still spend your API quota. Set a quota / budget alert on the key in
+> Google AI Studio, or deploy with `PUBLIC=0`.
+
+## Check it
+
+```bash
+URL=$(gcloud run services describe shopping-assistant --region us-central1 --format='value(status.url)')
+curl $URL/healthz                       # {"status":"ok","llm":"gemini:gemini-3.8-flash",...}
+open $URL                               # chat demo page
+gcloud run services logs read shopping-assistant --region us-central1 --limit 50
+```
+
+## Rollback
+
+```bash
+gcloud run revisions list --service shopping-assistant --region us-central1
+gcloud run services update-traffic shopping-assistant --region us-central1 --to-revisions REVISION=100
+```
+
+## Deploying from GitHub Actions (optional): Workload Identity Federation
+
+**The concept:** instead of storing a long-lived service-account JSON key in GitHub (which is
+easy to leak and never expires), GitHub mints a short-lived OIDC token per workflow run. GCP
+trusts tokens from *your repo only*, and exchanges them for ~1 hour of credentials on a deploy
+service account. No secrets are stored in GitHub at all.
+
+One-time setup (replace `OWNER/REPO`):
+
+```bash
+PROJECT_ID=my-recsys-demo
+PROJECT_NUMBER=$(gcloud projects describe $PROJECT_ID --format='value(projectNumber)')
+DEPLOY_SA=github-deployer@$PROJECT_ID.iam.gserviceaccount.com
+
+# 1) An identity pool + a GitHub OIDC provider that only accepts tokens from your repo
+gcloud iam workload-identity-pools create github --location=global
+gcloud iam workload-identity-pools providers create-oidc github-oidc \
+  --location=global --workload-identity-pool=github \
+  --issuer-uri=https://token.actions.githubusercontent.com \
+  --attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref \
+  --attribute-condition="assertion.repository=='OWNER/REPO' && assertion.ref=='refs/heads/main'"
+
+# 2) A deploy service account and the roles deploy.sh needs
+gcloud iam service-accounts create github-deployer
+for role in roles/run.admin roles/cloudbuild.builds.editor roles/artifactregistry.writer \
+            roles/storage.admin roles/serviceusage.serviceUsageConsumer roles/secretmanager.admin \
+            roles/iam.serviceAccountUser roles/logging.viewer; do
+  gcloud projects add-iam-policy-binding $PROJECT_ID --member=serviceAccount:$DEPLOY_SA --role=$role --condition=None
+done
+
+# 3) Allow workflows from that repo to impersonate the deploy SA
+gcloud iam service-accounts add-iam-policy-binding $DEPLOY_SA \
+  --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/OWNER/REPO"
+```
+
+Then in GitHub → Settings → Secrets and variables → Actions → **Variables** (not secrets;
+none of these are sensitive):
+
+| Variable | Value |
+|---|---|
+| `DEPLOY_ENABLED` | `true` |
+| `GCP_PROJECT_ID` | `my-recsys-demo` |
+| `GCP_WIF_PROVIDER` | `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github/providers/github-oidc` |
+| `GCP_DEPLOY_SA` | `github-deployer@my-recsys-demo.iam.gserviceaccount.com` |
+
+The secret (Gemini key) must already exist in Secret Manager (run `deploy.sh` once locally
+with `SET_SECRET=1`). CI never sees the key.
+
+`roles/secretmanager.admin` is broader than needed. It's there because `deploy.sh` re-applies the
+secret's IAM binding on every run. To tighten it, drop that step from CI runs and grant
+nothing on secrets.
+
+## Troubleshooting
+
+- **`PERMISSION_DENIED` during `gcloud builds submit` in a new project:** newer projects run
+  builds as the Compute Engine default service account, which may lack permissions. Grant it
+  `roles/artifactregistry.writer`, `roles/logging.logWriter` and `roles/storage.objectViewer`.
+- **Container failed to start / port errors:** check `gcloud run services logs read`. The app
+  must listen on `$PORT`, which the Dockerfile's `CMD` does.
+- **`/confirm` returns 409 after a while:** the instance scaled to zero and in-memory state was
+  lost (expected; see trade-off above).
+
+## Tear down
+
+```bash
+gcloud run services delete shopping-assistant --region us-central1
+gcloud artifacts repositories delete recsys --location us-central1
+gcloud secrets delete gemini-api-key
+gcloud iam service-accounts delete shopping-assistant-sa@$PROJECT_ID.iam.gserviceaccount.com
+```

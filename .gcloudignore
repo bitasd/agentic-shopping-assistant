@@ -1,0 +1,13 @@
+# Files NOT uploaded to Cloud Build by `gcloud builds submit`.
+# Important: without this file gcloud falls back to .gitignore, which excludes artifacts/.
+# The Dockerfile needs artifacts/ in the build context, so we list exclusions explicitly.
+.git
+.github
+.venv
+.ruff_cache
+.pytest_cache
+**/__pycache__
+tests/
+evals/reports/
+.env
+.env.*

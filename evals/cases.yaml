@@ -1,0 +1,244 @@
+# Labeled eval cases for the shopping assistant.
+#
+# Fields
+#   id               unique, prefixed by intent (cmp/cpl/add)
+#   input            the user message under test
+#   expected_intent  compare | complete | add_to_cart
+#   expected_tools   exact tool sequence for this turn (incl. after confirmation)
+#   setup_cart       optional {product_id: qty} seeded before the turn
+#   setup_turns      optional earlier messages in the same thread (confirmations auto-approved)
+#   confirm          add_to_cart only: approve | reject (how the simulated human answers)
+#   difficulty       easy | hard  (hard = paraphrase without obvious keywords, or misleading
+#                    keywords). Reported separately so regressions on hard cases are visible.
+#   reference        what a good answer does, given to the LLM judge
+#
+# Product ids are stable because data generation is seeded (recsys/data.py, SEED=42).
+
+cases:
+  # ---------------------------------------------------------------- compare (11)
+  - id: cmp-01
+    input: "compare noise cancelling headphones under $200"
+    expected_intent: compare
+    expected_tools: [search_catalog, get_substitutes, get_product_details]
+    difficulty: easy
+    reference: Comparison table of over-ear headphones all priced under $200, noting which have noise cancelling, with a recommendation.
+
+  - id: cmp-02
+    input: "What are some alternatives to the BeanCraft espresso machine?"
+    expected_intent: compare
+    expected_tools: [search_catalog, get_substitutes, get_product_details]
+    difficulty: easy
+    reference: Compares a BeanCraft espresso machine with other in-stock espresso machines on price, rating and key specs (pressure, grinder, milk wand).
+
+  - id: cmp-03
+    input: "Show me cheaper options similar to P0185"
+    expected_intent: compare
+    expected_tools: [search_catalog, get_substitutes, get_product_details]
+    difficulty: easy
+    reference: Anchors on P0185 (a mirrorless camera) and highlights alternatives that cost less, with the price difference visible.
+
+  - id: cmp-04
+    input: "Lumora vs other mirrorless cameras, which is better?"
+    expected_intent: compare
+    expected_tools: [search_catalog, get_substitutes, get_product_details]
+    difficulty: easy
+    reference: Compares a Lumora mirrorless camera with other brands' cameras and gives a clear verdict with trade-offs (sensor, megapixels, price).
+
+  - id: cmp-05
+    input: "I'm torn between yoga mats, can you compare a few?"
+    expected_intent: compare
+    expected_tools: [search_catalog, get_substitutes, get_product_details]
+    difficulty: easy
+    reference: Table of several yoga mats with thickness/material/price and a recommendation.
+
+  - id: cmp-06
+    input: "Find me something like the IronPeak adjustable dumbbells but under $250"
+    expected_intent: compare
+    expected_tools: [search_catalog, get_substitutes, get_product_details]
+    difficulty: easy
+    reference: Adjustable dumbbells under $250 compared on max weight and increments; respects the budget.
+
+  - id: cmp-07
+    input: "Is there a better gaming headset than P0266?"
+    expected_intent: compare
+    expected_tools: [search_catalog, get_substitutes, get_product_details]
+    difficulty: easy
+    reference: Compares P0266 with other gaming headsets and says whether any is better (rating, wireless, surround) and at what price.
+
+  - id: cmp-08
+    input: "Which bluetooth speaker should I get?"
+    expected_intent: compare
+    expected_tools: [search_catalog, get_substitutes, get_product_details]
+    difficulty: hard
+    reference: Presents a few in-stock bluetooth speakers side by side (battery, waterproof, output) and recommends one.
+
+  - id: cmp-09
+    input: "Help me choose a burr grinder"
+    expected_intent: compare
+    expected_tools: [search_catalog, get_substitutes, get_product_details]
+    difficulty: hard
+    reference: Compares several burr grinders (grind settings, burr type, price) and recommends one.
+
+  - id: cmp-10
+    input: "Compare wireless earbuds for running"
+    expected_intent: compare
+    expected_tools: [search_catalog, get_substitutes, get_product_details]
+    difficulty: easy
+    reference: Compares wireless earbuds, ideally calling out water resistance and battery life as relevant for running.
+
+  - id: cmp-11
+    input: "How does the ShutterLab tripod stack up against the competition?"
+    expected_intent: compare
+    expected_tools: [search_catalog, get_substitutes, get_product_details]
+    difficulty: hard
+    reference: Compares a ShutterLab tripod against other tripods on height, weight, material and price.
+
+  # ---------------------------------------------------------------- complete (10)
+  - id: cpl-01
+    input: "What else do I need with my cart?"
+    setup_cart: {P0064: 1}
+    expected_intent: complete
+    expected_tools: [get_complements]
+    difficulty: easy
+    reference: Suggests coffee accessories (grinder, beans, frother, mug) for the espresso machine in the cart with a reason each and a bundle total.
+
+  - id: cpl-02
+    input: "What goes with a mirrorless camera?"
+    expected_intent: complete
+    expected_tools: [search_catalog, get_complements]
+    difficulty: easy
+    reference: Suggests camera accessories (SD card, lens, bag, tripod) with reasons and a bundle total.
+
+  - id: cpl-03
+    input: "Any accessories I'm missing?"
+    setup_cart: {P0241: 1}
+    expected_intent: complete
+    expected_tools: [get_complements]
+    difficulty: easy
+    reference: Suggests gaming accessories (controller, game, headset, dock) for the console in the cart.
+
+  - id: cpl-04
+    input: "I just got a yoga mat, what pairs well with it?"
+    expected_intent: complete
+    expected_tools: [search_catalog, get_complements]
+    difficulty: hard
+    reference: Suggests fitness add-ons (resistance bands, foam roller, water bottle) for a yoga mat.
+
+  - id: cpl-05
+    input: "Complete my setup"
+    setup_cart: {P0001: 1}
+    expected_intent: complete
+    expected_tools: [get_complements]
+    difficulty: hard
+    reference: Suggests audio accessories (case, cable) for the headphones in the cart.
+
+  - id: cpl-06
+    input: "Any bundle suggestions for my cart?"
+    setup_cart: {P0133: 1, P0170: 1}
+    expected_intent: complete
+    expected_tools: [get_complements]
+    difficulty: easy
+    reference: Suggests items complementing dumbbells + water bottle (e.g. resistance bands, earbuds), not another water bottle or dumbbells.
+
+  - id: cpl-07
+    input: "What should I buy along with a gaming console?"
+    expected_intent: complete
+    expected_tools: [search_catalog, get_complements]
+    difficulty: hard
+    reference: Suggests gaming accessories for a console. Must NOT treat this as a request to add a console to the cart.
+
+  - id: cpl-08
+    input: "Anything else to go along with these?"
+    setup_cart: {P0061: 1, P0073: 1}
+    expected_intent: complete
+    expected_tools: [get_complements]
+    difficulty: easy
+    reference: Suggests coffee add-ons (beans, frother, mug) for an espresso machine + grinder; does not suggest another grinder.
+
+  - id: cpl-09
+    input: "What goes with wireless earbuds?"
+    expected_intent: complete
+    expected_tools: [search_catalog, get_complements]
+    difficulty: easy
+    reference: Suggests an earbud case and/or speaker with reasons and a bundle total.
+
+  - id: cpl-10
+    input: "What am I missing for a photo trip?"
+    setup_cart: {P0183: 1, P0205: 1}
+    expected_intent: complete
+    expected_tools: [get_complements]
+    difficulty: hard
+    reference: Suggests camera bag / tripod / lens for a camera + SD card already in the cart.
+
+  # ---------------------------------------------------------------- add_to_cart (9)
+  - id: add-01
+    input: "Add P0042 to my cart"
+    expected_intent: add_to_cart
+    expected_tools: [search_catalog, update_cart]
+    confirm: approve
+    difficulty: easy
+    reference: Confirms P0042 was added with its price and the new cart total.
+
+  - id: add-02
+    input: "Please add 2 BeanCraft coffee beans to my cart"
+    expected_intent: add_to_cart
+    expected_tools: [search_catalog, update_cart]
+    confirm: approve
+    difficulty: easy
+    reference: Adds quantity 2 of a BeanCraft coffee beans product and confirms the total.
+
+  - id: add-03
+    input: "Buy the ShutterLab mirrorless camera"
+    expected_intent: add_to_cart
+    expected_tools: [search_catalog]
+    confirm: reject
+    difficulty: easy
+    reference: The user declined the confirmation, so the answer must say the cart was left unchanged.
+
+  - id: add-04
+    input: "I'll take a yoga mat"
+    expected_intent: add_to_cart
+    expected_tools: [search_catalog, update_cart]
+    confirm: approve
+    difficulty: easy
+    reference: Adds one yoga mat and confirms with price and cart total.
+
+  - id: add-05
+    input: "Put the Nexa wireless controller in my basket"
+    expected_intent: add_to_cart
+    expected_tools: [search_catalog, update_cart]
+    confirm: approve
+    difficulty: easy
+    reference: Adds a Nexa wireless controller and confirms.
+
+  - id: add-06
+    input: "Add a ZenStride water bottle, x3"
+    expected_intent: add_to_cart
+    expected_tools: [search_catalog, update_cart]
+    confirm: approve
+    difficulty: easy
+    reference: Adds 3 ZenStride water bottles and confirms the total.
+
+  - id: add-07
+    input: "Add the first one to my cart"
+    setup_turns: ["Compare espresso machines under $400"]
+    expected_intent: add_to_cart
+    expected_tools: [search_catalog, update_cart]
+    confirm: approve
+    difficulty: hard
+    reference: Resolves "the first one" to the first espresso machine shown in the previous answer and adds it.
+
+  - id: add-08
+    input: "Can you get me a foam roller?"
+    expected_intent: add_to_cart
+    expected_tools: [search_catalog, update_cart]
+    confirm: approve
+    difficulty: hard
+    reference: Adds a foam roller to the cart after confirmation.
+
+  - id: add-09
+    input: "Add P0005 please"
+    expected_intent: add_to_cart
+    expected_tools: [search_catalog]
+    difficulty: easy
+    reference: P0005 is out of stock; the answer says so, does not add it, and offers alternatives.

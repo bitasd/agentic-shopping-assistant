@@ -1,0 +1,106 @@
+# CI: lint -> tests + offline eval gate -> Docker build smoke test -> (optional) deploy.
+name: ci
+
+on:
+  pull_request:            # every PR (any target branch)
+  push:
+    branches: [main]       # and every merge to main (that's when deploy can run)
+
+# A newer push to the same branch/PR cancels the still-running older run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least privilege by default: jobs can only read the repo unless they ask for more.
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6          # bump to the latest major when convenient
+      # uvx runs ruff in a throwaway env: no need to install the project just to lint.
+      - run: uvx ruff check .
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true                  # caches uv's download cache between runs
+      - name: "Install (incl. build extra: CPU-only torch for embeddings)"
+        run: uv sync --frozen --extra build
+      # The embedding model (~90MB) is downloaded from Hugging Face on first use; cache it.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-all-MiniLM-L6-v2
+      - name: Build recommender artifacts
+        run: uv run python -m recsys.build
+      - name: Unit + integration tests
+        run: uv run pytest -q
+      - name: Eval gate (mock LLM, thresholds from evals/thresholds.yaml)
+        run: uv run python -m evals.run --mode fake
+      # Keep the eval report and artifacts even if the gate failed (if: always()).
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report
+          path: evals/reports/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recsys-artifacts
+          path: artifacts/
+
+  docker:
+    needs: test                               # only if tests + eval gate passed
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4    # artifacts/ from the test job
+        with:
+          name: recsys-artifacts
+          path: artifacts/
+      - name: Build image
+        run: docker build -t shopping-assistant:ci .
+      - name: Smoke test (container starts, serves /healthz and /chat in fake mode)
+        run: |
+          docker run -d --name app -p 8080:8080 -e LLM_MODE=fake shopping-assistant:ci
+          for i in $(seq 1 30); do curl -fsS localhost:8080/healthz && break; sleep 1; done
+          curl -fsS -X POST localhost:8080/chat -H 'content-type: application/json' \
+            -d '{"message":"compare yoga mats"}' | grep -q '"intent":"compare"'
+          docker exec app id -u | grep -qx 10001   # really running as non-root
+          docker image ls shopping-assistant:ci
+      - if: failure()
+        run: docker logs app || true
+
+  # Optional. Runs only on main, and only when the repo variable DEPLOY_ENABLED == 'true'.
+  # Setup (Workload Identity Federation, no stored keys): see deploy/README.md.
+  deploy:
+    needs: [lint, docker]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write                         # lets the job request a GitHub OIDC token
+    environment: production                   # optional: add required reviewers in repo settings
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: recsys-artifacts
+          path: artifacts/
+      # Exchange the GitHub OIDC token for short-lived GCP credentials (no JSON keys).
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Deploy
+        env:
+          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          TAG: ${{ github.sha }}
+        run: ./deploy/deploy.sh

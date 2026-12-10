@@ -1,0 +1,16 @@
+# Files NOT sent to the Docker build context. Smaller context = faster builds, and secrets
+# or local junk can't accidentally end up in an image layer.
+.venv
+.git
+.github
+.ruff_cache
+.pytest_cache
+**/__pycache__
+*.pyc
+.env
+.env.*
+tests
+evals
+deploy
+*.md
+!README.md

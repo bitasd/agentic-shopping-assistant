@@ -1,0 +1,27 @@
+# CI gate. `python -m evals.run` exits non-zero if any metric violates its threshold.
+# `min` = must be >= value, `max` = must be <= value. Metrics not listed are reported only.
+#
+# Thresholds are per LLM mode because the fake (keyword) router and a real model have very
+# different baselines. Set fake-mode gates a little BELOW the current score: the gate exists
+# to catch regressions in code (graph wiring, tools, validator), not to demand perfection
+# from a keyword router.
+
+fake:
+  # Baseline (30 cases, keyword router): intent 76.7%, trajectory 70.0%, traj|intent 91.3%,
+  # grounded 100%, judge 4.42. The keyword router misses most "hard" paraphrases by design.
+  intent_accuracy: {min: 0.73}
+  trajectory_accuracy: {min: 0.66}
+  trajectory_accuracy_given_intent: {min: 0.88}
+  groundedness_rate: {min: 1.0}         # the validator must never let ungrounded text out
+  judge_mean: {min: 4.2}
+  latency_p95_ms: {max: 250}            # no network in mock mode: this is graph overhead
+
+gemini:
+  intent_accuracy: {min: 0.90}
+  trajectory_accuracy: {min: 0.85}
+  trajectory_accuracy_given_intent: {min: 0.95}
+  groundedness_rate: {min: 1.0}
+  first_draft_groundedness: {min: 0.90}
+  judge_mean: {min: 4.0}
+  judge_pass_rate: {min: 0.80}
+  latency_p95_ms: {max: 12000}
