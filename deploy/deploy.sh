@@ -4,6 +4,7 @@
 #   PROJECT_ID=my-proj ./deploy/deploy.sh               # run everything
 #   PROJECT_ID=my-proj STEP=1 ./deploy/deploy.sh        # pause before every gcloud command
 #   PROJECT_ID=my-proj PUBLIC=0 ./deploy/deploy.sh      # require IAM auth to call the service
+#   PROJECT_ID=my-proj SETUP=0 ./deploy/deploy.sh       # build + deploy only (what CI runs)
 #
 # First run only: put the Gemini key in Secret Manager (read from env, never echoed):
 #   GOOGLE_API_KEY=... PROJECT_ID=my-proj SET_SECRET=1 ./deploy/deploy.sh
@@ -21,6 +22,7 @@ TAG="${TAG:-$(git rev-parse --short HEAD 2>/dev/null || date +%Y%m%d-%H%M%S)}"
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/${SERVICE}:${TAG}"
 PUBLIC="${PUBLIC:-1}"
 STEP="${STEP:-0}"
+SETUP="${SETUP:-1}"  # 1 = first-time setup + deploy (you, locally); 0 = build + deploy only (CI)
 
 step() {  # step "why" cmd args...   -> explain, optionally pause, run
   local why="$1"; shift
@@ -39,6 +41,10 @@ fi
 
 step "Point gcloud at the project (all later commands use it)" \
   gcloud config set project "$PROJECT_ID"
+
+# 1-6. One-time setup. Skipped in CI (SETUP=0), whose deploy account deliberately has no
+#      permission to enable APIs, create accounts, or touch secrets (least privilege).
+if [[ "$SETUP" == "1" ]]; then
 
 step "Enable the APIs we use (no-op if already enabled; takes ~1 min the first time)" \
   gcloud services enable run.googleapis.com cloudbuild.googleapis.com \
@@ -72,10 +78,17 @@ step "Let ONLY the runtime service account read ONLY this secret (least privileg
     --member="serviceAccount:${RUNTIME_SA}" --role=roles/secretmanager.secretAccessor \
     --condition=None --quiet
 
+fi  # end of one-time setup
+
 step "Build the image remotely with Cloud Build (linux/amd64) and push it to Artifact Registry" \
   gcloud builds submit --tag "$IMAGE" --region "$REGION" .
 
-AUTH_FLAG=$([[ "$PUBLIC" == "1" ]] && echo --allow-unauthenticated || echo --no-allow-unauthenticated)
+# Who may call the service is only set during setup: changing it needs run.admin, which the CI
+# account doesn't have. With SETUP=0 the service keeps its current private/public setting.
+AUTH_FLAG=()
+if [[ "$SETUP" == "1" ]]; then
+  AUTH_FLAG=($([[ "$PUBLIC" == "1" ]] && echo --allow-unauthenticated || echo --no-allow-unauthenticated))
+fi
 step "Deploy a new Cloud Run revision from that image" \
   gcloud run deploy "$SERVICE" \
     --image "$IMAGE" \
@@ -89,12 +102,14 @@ step "Deploy a new Cloud Run revision from that image" \
     --cpu 1 --memory 1Gi \
     --cpu-boost \
     --timeout 60 \
-    "$AUTH_FLAG"
+    ${AUTH_FLAG[@]+"${AUTH_FLAG[@]}"}
 
 URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')
 echo
 echo "Deployed: $URL"
-if [[ "$PUBLIC" == "1" ]]; then
+if [[ "$SETUP" == "0" ]]; then
+  :  # CI: access setting unknown here; the smoke test lives in the CI docker job
+elif [[ "$PUBLIC" == "1" ]]; then
   echo "Health:   $(curl -fsS "$URL/health" || echo 'not reachable yet; retry in a few seconds')"
 else
   echo "Health:   curl -H \"Authorization: Bearer \$(gcloud auth print-identity-token)\" $URL/health"

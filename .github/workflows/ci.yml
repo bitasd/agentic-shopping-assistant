@@ -105,4 +105,5 @@ jobs:
         env:
           PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
           TAG: ${{ github.sha }}
+          SETUP: "0"                          # deploy only: CI has no rights for setup or secrets
         run: ./deploy/deploy.sh

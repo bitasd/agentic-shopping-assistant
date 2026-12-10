@@ -119,13 +119,18 @@ gcloud iam workload-identity-pools providers create-oidc github-oidc \
   --attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref \
   --attribute-condition="assertion.repository=='OWNER/REPO' && assertion.ref=='refs/heads/main'"
 
-# 2) A deploy service account and the roles deploy.sh needs
+# 2) A deploy service account with ONLY what "build + deploy" needs (CI runs deploy.sh with
+#    SETUP=0, so it never enables APIs, creates accounts, or touches secrets)
 gcloud iam service-accounts create github-deployer
-for role in roles/run.admin roles/cloudbuild.builds.editor roles/artifactregistry.writer \
-            roles/storage.admin roles/serviceusage.serviceUsageConsumer roles/secretmanager.admin \
-            roles/iam.serviceAccountUser roles/logging.viewer; do
+for role in roles/run.developer roles/cloudbuild.builds.editor roles/storage.admin \
+            roles/serviceusage.serviceUsageConsumer roles/logging.viewer; do
   gcloud projects add-iam-policy-binding $PROJECT_ID --member=serviceAccount:$DEPLOY_SA --role=$role --condition=None
 done
+# "act as" only two specific accounts: the app's runtime account and the Cloud Build account
+gcloud iam service-accounts add-iam-policy-binding shopping-assistant-sa@$PROJECT_ID.iam.gserviceaccount.com \
+  --member=serviceAccount:$DEPLOY_SA --role=roles/iam.serviceAccountUser
+gcloud iam service-accounts add-iam-policy-binding $PROJECT_NUMBER-compute@developer.gserviceaccount.com \
+  --member=serviceAccount:$DEPLOY_SA --role=roles/iam.serviceAccountUser
 
 # 3) Allow workflows from that repo to impersonate the deploy SA
 gcloud iam service-accounts add-iam-policy-binding $DEPLOY_SA \
@@ -146,9 +151,17 @@ none of these are sensitive):
 The secret (Gemini key) must already exist in Secret Manager (run `deploy.sh` once locally
 with `SET_SECRET=1`). CI never sees the key.
 
-`roles/secretmanager.admin` is broader than needed. It's there because `deploy.sh` re-applies the
-secret's IAM binding on every run. To tighten it, drop that step from CI runs and grant
-nothing on secrets.
+**Why these roles:** `run.developer` can release revisions but can't change who may call the
+service (that needs `run.admin`, so CI keeps the current private/public setting).
+`cloudbuild.builds.editor` + `storage.admin` let it start builds and upload the source bundle.
+`storage.admin` is still broad: it covers every bucket in the project, which is acceptable here
+because the project holds no other data. There's no Secret Manager or Artifact Registry role,
+because Cloud Build pushes the image itself and the runtime account reads the secret. If a deploy
+fails with `PERMISSION_DENIED`, add exactly the role it names, nothing broader.
+
+**Approval gate:** the deploy job uses the GitHub environment `production`, configured with a
+required reviewer and a `main`-only branch policy, so every release waits for a click on
+"Review deployments" in the Actions run.
 
 ## Troubleshooting
 
