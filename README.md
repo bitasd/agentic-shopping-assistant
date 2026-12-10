@@ -7,7 +7,6 @@ output before it reaches the user. A 30-case eval suite gates CI, and the app de
 Google Cloud Run.
 
 ![demo](docs/demo.gif)
-<!-- TODO: record the chat page (e.g. with Kap) and save as docs/demo.gif -->
 
 ## The problem
 
