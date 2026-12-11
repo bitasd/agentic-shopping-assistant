@@ -126,6 +126,9 @@ for role in roles/run.developer roles/cloudbuild.builds.editor roles/storage.adm
             roles/serviceusage.serviceUsageConsumer roles/logging.viewer; do
   gcloud projects add-iam-policy-binding $PROJECT_ID --member=serviceAccount:$DEPLOY_SA --role=$role --condition=None
 done
+# read (not write) images, on the one registry only: Cloud Run checks the deployer can read the image
+gcloud artifacts repositories add-iam-policy-binding recsys --location=us-central1 \
+  --member=serviceAccount:$DEPLOY_SA --role=roles/artifactregistry.reader
 # "act as" only two specific accounts: the app's runtime account and the Cloud Build account
 gcloud iam service-accounts add-iam-policy-binding shopping-assistant-sa@$PROJECT_ID.iam.gserviceaccount.com \
   --member=serviceAccount:$DEPLOY_SA --role=roles/iam.serviceAccountUser
@@ -155,8 +158,8 @@ with `SET_SECRET=1`). CI never sees the key.
 service (that needs `run.admin`, so CI keeps the current private/public setting).
 `cloudbuild.builds.editor` + `storage.admin` let it start builds and upload the source bundle.
 `storage.admin` is still broad: it covers every bucket in the project, which is acceptable here
-because the project holds no other data. There's no Secret Manager or Artifact Registry role,
-because Cloud Build pushes the image itself and the runtime account reads the secret. If a deploy
+because the project holds no other data. There's no Secret Manager role and only *read* access to the one image registry: Cloud Build
+pushes the image itself, and the runtime account reads the secret. If a deploy
 fails with `PERMISSION_DENIED`, add exactly the role it names, nothing broader.
 
 **Approval gate:** the deploy job uses the GitHub environment `production`, configured with a
