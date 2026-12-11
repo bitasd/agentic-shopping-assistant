@@ -166,6 +166,20 @@ fails with `PERMISSION_DENIED`, add exactly the role it names, nothing broader.
 required reviewer and a `main`-only branch policy, so every release waits for a click on
 "Review deployments" in the Actions run.
 
+## Observability
+
+- **Logs:** every turn writes one JSON line to stdout (`src/api/main.py: log_turn`). Cloud
+  Logging parses it into fields, so you can filter, for example
+  `jsonPayload.event="chat" AND jsonPayload.latency_ms>8000`. No user text is logged.
+- **Traces (LangSmith):** with `TRACING=1` (the default), the service gets `LANGSMITH_TRACING=true`
+  and the `langsmith-api-key` secret, and LangGraph uploads every run's steps with timings,
+  prompts and token counts to the LangSmith project `shopping-assistant`. Use a write-only
+  "Tracing Only" key. Note that prompts and user messages are sent to LangSmith.
+  Run with `TRACING=0` to deploy without it.
+- **Key rotation:** the LangSmith key expires (90 days). Create a new key, then
+  `printf '%s' "$NEW_KEY" | gcloud secrets versions add langsmith-api-key --data-file=-` and
+  redeploy. `:latest` picks up the new version.
+
 ## Troubleshooting
 
 - **`PERMISSION_DENIED` during `gcloud builds submit` in a new project:** newer projects run

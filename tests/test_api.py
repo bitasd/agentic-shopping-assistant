@@ -54,3 +54,13 @@ def test_confirm_without_pending_is_409(client):
 def test_validation(client):
     assert client.post("/chat", json={"message": ""}).status_code == 422
     assert client.post("/chat", json={"message": "x" * 1001}).status_code == 422
+
+
+def test_chat_writes_one_structured_log_line(client, capsys):
+    import json
+    client.post("/chat", json={"message": "compare yoga mats", "thread_id": "log1"})
+    lines = [json.loads(x) for x in capsys.readouterr().out.splitlines() if x.startswith("{")]
+    turn = [x for x in lines if x.get("event") == "chat"][-1]
+    assert turn["severity"] == "INFO" and turn["intent"] == "compare"
+    assert turn["tools"] and turn["latency_ms"] > 0
+    assert "compare yoga mats" not in json.dumps(turn)  # user text is never logged

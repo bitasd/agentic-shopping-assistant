@@ -22,7 +22,9 @@ TAG="${TAG:-$(git rev-parse --short HEAD 2>/dev/null || date +%Y%m%d-%H%M%S)}"
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/${SERVICE}:${TAG}"
 PUBLIC="${PUBLIC:-1}"
 STEP="${STEP:-0}"
-SETUP="${SETUP:-1}"  # 1 = first-time setup + deploy (you, locally); 0 = build + deploy only (CI)
+SETUP="${SETUP:-1}"
+TRACING="${TRACING:-1}"  # 1 = send LangGraph traces to LangSmith (needs the langsmith-api-key secret)
+LS_SECRET="langsmith-api-key"  # 1 = first-time setup + deploy (you, locally); 0 = build + deploy only (CI)
 
 step() {  # step "why" cmd args...   -> explain, optionally pause, run
   local why="$1"; shift
@@ -78,6 +80,20 @@ step "Let ONLY the runtime service account read ONLY this secret (least privileg
     --member="serviceAccount:${RUNTIME_SA}" --role=roles/secretmanager.secretAccessor \
     --condition=None --quiet
 
+if [[ "$TRACING" == "1" ]]; then
+  if ! gcloud secrets describe "$LS_SECRET" >/dev/null 2>&1; then
+    : "${LANGSMITH_API_KEY:?export LANGSMITH_API_KEY (or run with TRACING=0)}"
+    step "Create the LangSmith key secret" \
+      gcloud secrets create "$LS_SECRET" --replication-policy=automatic
+    printf '\n\033[1m==> Store LANGSMITH_API_KEY as a secret version (value read from stdin)\033[0m\n'
+    printf '%s' "$LANGSMITH_API_KEY" | gcloud secrets versions add "$LS_SECRET" --data-file=-
+  fi
+  step "Let ONLY the runtime service account read the LangSmith key" \
+    gcloud secrets add-iam-policy-binding "$LS_SECRET" \
+      --member="serviceAccount:${RUNTIME_SA}" --role=roles/secretmanager.secretAccessor \
+      --condition=None --quiet
+fi
+
 fi  # end of one-time setup
 
 step "Build the image remotely with Cloud Build (linux/amd64) and push it to Artifact Registry" \
@@ -85,6 +101,14 @@ step "Build the image remotely with Cloud Build (linux/amd64) and push it to Art
 
 # Who may call the service is only set during setup: changing it needs run.admin, which the CI
 # account doesn't have. With SETUP=0 the service keeps its current private/public setting.
+# LangSmith tracing: LangGraph reads these env vars and uploads each run's steps (spans).
+SECRETS="GOOGLE_API_KEY=${SECRET}:latest"
+ENV_VARS="LLM_MODE=auto"
+if [[ "$TRACING" == "1" ]]; then
+  SECRETS+=",LANGSMITH_API_KEY=${LS_SECRET}:latest"
+  ENV_VARS+=",LANGSMITH_TRACING=true,LANGSMITH_PROJECT=${SERVICE}"
+fi
+
 AUTH_FLAG=()
 if [[ "$SETUP" == "1" ]]; then
   AUTH_FLAG=($([[ "$PUBLIC" == "1" ]] && echo --allow-unauthenticated || echo --no-allow-unauthenticated))
@@ -94,8 +118,8 @@ step "Deploy a new Cloud Run revision from that image" \
     --image "$IMAGE" \
     --region "$REGION" \
     --service-account "$RUNTIME_SA" \
-    --set-secrets "GOOGLE_API_KEY=${SECRET}:latest" \
-    --set-env-vars "LLM_MODE=auto" \
+    --set-secrets "$SECRETS" \
+    --set-env-vars "$ENV_VARS" \
     --min-instances 0 \
     --max-instances 1 \
     --concurrency 20 \
