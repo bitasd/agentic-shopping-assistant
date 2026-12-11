@@ -176,6 +176,11 @@ required reviewer and a `main`-only branch policy, so every release waits for a 
   prompts and token counts to the LangSmith project `shopping-assistant`. Use a write-only
   "Tracing Only" key. Note that prompts and user messages are sent to LangSmith.
   Run with `TRACING=0` to deploy without it.
+- **Alerts:** `alert-error-rate.json` (5xx share > 5% for 5 min, PromQL on Cloud Run's built-in
+  `request_count` metric) is sent to an email notification channel. Create it with
+  `gcloud monitoring policies create --policy-from-file=...` after adding your channel id under
+  `notificationChannels`. There's also a $10/month billing budget with emails at 50% and 100%. A budget
+  only alerts and never stops spending; the hard caps are `max-instances=1` and API quotas.
 - **Key rotation:** the LangSmith key expires (90 days). Create a new key, then
   `printf '%s' "$NEW_KEY" | gcloud secrets versions add langsmith-api-key --data-file=-` and
   redeploy. `:latest` picks up the new version.

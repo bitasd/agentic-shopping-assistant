@@ -1,0 +1,21 @@
+{
+  "displayName": "shopping-assistant: 5xx error rate > 5% for 5 min",
+  "documentation": {
+    "content": "More than 5% of requests to the shopping-assistant Cloud Run service returned 5xx for 5 minutes. Check Logs Explorer with: resource.labels.service_name=\"shopping-assistant\" severity>=ERROR. A 502 usually means a Gemini call failed (quota, key, outage).",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "5xx share of requests > 5%",
+      "conditionPrometheusQueryLanguage": {
+        "query": "sum(rate(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",service_name=\"shopping-assistant\",response_code_class=\"5xx\"}[5m])) / sum(rate(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",service_name=\"shopping-assistant\"}[5m])) > 0.05",
+        "duration": "300s",
+        "evaluationInterval": "60s"
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  }
+}
